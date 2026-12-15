@@ -114,14 +114,18 @@ BuildRequires: scl-utils-build
 %else
 %global build_isl 1
 %endif
-%global build_libstdcxx_docs 1
+# Local: rpmbuild --with/--without docs, nvptx, m32_libstdcxx
+%bcond_without docs
+%bcond_without nvptx
+%bcond_without m32_libstdcxx
+%global build_libstdcxx_docs %{with docs}
 %ifarch %{ix86} x86_64 ppc ppc64 ppc64le ppc64p7 s390 s390x %{arm} aarch64 %{mips} riscv64
 %global attr_ifunc 1
 %else
 %global attr_ifunc 0
 %endif
 %ifarch x86_64 ppc64le
-%global build_offload_nvptx 1
+%global build_offload_nvptx %{with nvptx}
 %else
 %global build_offload_nvptx 0
 %endif
@@ -152,7 +156,7 @@ BuildRequires: scl-utils-build
 Summary: GCC version %{gcc_major}
 Name: %{?scl_prefix}gcc
 Version: %{gcc_version}
-Release: %{gcc_release}%{?dist}
+Release: %{gcc_release}%{?dist}.1
 # License notes for some of the less obvious ones:
 #   gcc/doc/cppinternals.texi: Linux-man-pages-copyleft-2-para
 #   isl: MIT, BSD-2-Clause
@@ -433,6 +437,24 @@ Autoreq: true
 This is the GNU implementation of the standard C++ libraries.  This
 package includes the header files and libraries needed for C++
 development. This includes rewritten implementation of STL.
+
+%if %{with m32_libstdcxx}
+%ifarch x86_64
+%package -n %{?scl_prefix}libstdc++-devel-32bit
+Summary: 32-bit (-m32) static libraries for C++ development
+Requires: %{?scl_prefix}gcc-c++ = %{version}-%{release}
+Requires: libstdc++(x86-32)
+Requires: glibc-devel(x86-32)
+Provides: %{?scl_prefix}libstdc++-devel(x86-32) = %{version}-%{release}
+Conflicts: %{?scl_prefix}libstdc++-devel(x86-32)
+
+%description -n %{?scl_prefix}libstdc++-devel-32bit
+32-bit libstdc++ archives (libstdc++.a, libstdc++fs.a, libstdc++_nonshared.a)
+taken from the x86_64 multilib build. They are the targets of the
+32/libstdc++*.a symlinks in %{?scl_prefix}gcc-c++, so that g++ -m32 can link.
+Binaries use the system /usr/lib/libstdc++.so.6 at runtime.
+%endif
+%endif
 
 %package -n %{?scl_prefix}libstdc++-docs
 Summary: Documentation for the GNU standard C++ library
@@ -1382,6 +1404,24 @@ cp -a %{gcc_target_platform}/libstdc++-v3/src/.libs/libstdc++_nonshared%{nonshar
   $FULLLPATH/libstdc++_nonshared.a
 cp -a %{gcc_target_platform}/libgfortran/.libs/libgfortran_nonshared80.a \
   $FULLLPATH/libgfortran_nonshared.a
+%if %{with m32_libstdcxx}
+%ifarch x86_64
+M32PATH=%{buildroot}%{_prefix}/lib/gcc/%{multilib_32_arch}-%{_vendor}-%{_target_os}%{?_gnu}/%{gcc_major}
+mkdir -p $M32PATH
+cp -a %{buildroot}%{_prefix}/lib/libstdc++.a %{buildroot}%{_prefix}/lib/libstdc++fs.a $M32PATH/
+cp -a %{gcc_target_platform}/32/libstdc++-v3/src/.libs/libstdc++_nonshared%{nonsharedver}.a \
+  $M32PATH/libstdc++_nonshared.a
+for f in $M32PATH/*.a; do
+  objdump -f $f | grep -q 'file format elf32-i386' || { echo "$f is not 32-bit"; exit 1; }
+  ! objdump -f $f | grep -q 'file format elf64' || { echo "$f contains 64-bit objects"; exit 1; }
+done
+echo '/* GNU ld script
+   Use the shared library, but some functions are only in
+   the static library, so try that secondarily.  */
+%{oformat2}
+INPUT ( %{?scl:%{_root_prefix}}%{!?scl:%{_prefix}}/lib/libstdc++.so.6 -lstdc++_nonshared AS_NEEDED (%{?scl:%{_root_prefix}}%{!?scl:%{_prefix}}/lib/libstdc++.so.6) )' > $M32PATH/libstdc++.so
+%endif
+%endif
 
 mkdir -p %{buildroot}%{_prefix}/libexec/getconf
 if gcc/xgcc -B gcc/ -E -P -dD -xc /dev/null | grep '__LONG_MAX__.*\(2147483647\|0x7fffffff\($\|[LU]\)\)'; then
@@ -2499,6 +2539,18 @@ fi
 %doc rpm.doc/changelogs/libstdc++-v3/ChangeLog* libstdc++-v3/README*
 
 
+%if %{with m32_libstdcxx}
+%ifarch x86_64
+%files -n %{?scl_prefix}libstdc++-devel-32bit
+%dir %{_prefix}/lib/gcc/%{multilib_32_arch}-%{_vendor}-%{_target_os}%{?_gnu}
+%dir %{_prefix}/lib/gcc/%{multilib_32_arch}-%{_vendor}-%{_target_os}%{?_gnu}/%{gcc_major}
+%{_prefix}/lib/gcc/%{multilib_32_arch}-%{_vendor}-%{_target_os}%{?_gnu}/%{gcc_major}/libstdc++.a
+%{_prefix}/lib/gcc/%{multilib_32_arch}-%{_vendor}-%{_target_os}%{?_gnu}/%{gcc_major}/libstdc++fs.a
+%{_prefix}/lib/gcc/%{multilib_32_arch}-%{_vendor}-%{_target_os}%{?_gnu}/%{gcc_major}/libstdc++_nonshared.a
+%{_prefix}/lib/gcc/%{multilib_32_arch}-%{_vendor}-%{_target_os}%{?_gnu}/%{gcc_major}/libstdc++.so
+%endif
+%endif
+
 %if %{build_libstdcxx_docs}
 %files -n %{?scl_prefix}libstdc++-docs
 %{_mandir}/man3/*
@@ -2796,6 +2848,11 @@ fi
 %endif
 
 %changelog
+* Mon Dec 14 2026 agent <agent@localhost> - 14.2.1-11.1
+- Add libstdc++-devel-32bit subpackage (32-bit libstdc++ archives from
+  the x86_64 multilib build, so that g++ -m32 links)
+- Add --without docs / --without nvptx build switches
+
 * Thu Jan  8 2026 Siddhesh Poyarekar <siddhesh@redhat.com> 14.2.1-11
 - Add missing headers arm_neon_sve_bridge.h and arm_sme.h for aarch64 (RHEL-124629)
 
