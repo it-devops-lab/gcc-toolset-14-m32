@@ -1,0 +1,5 @@
+# Quell-Tarballs (werden von scripts/fetch-sources.sh aus dem RHEL-SRPM geholt)
+*.tar.xz
+*.tar.bz2
+*.src.rpm
+/results/
